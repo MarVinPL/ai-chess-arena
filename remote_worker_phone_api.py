@@ -35,6 +35,8 @@ ROUTES = frozenset({
     "/api/remote-workers/command-result",
     "/api/remote-workers/push-register",
     "/api/remote-workers/sleep-diary",
+    "/api/remote-workers/limit-poll",
+    "/api/remote-workers/limit-result",
 })
 
 
@@ -78,6 +80,8 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
             if path.endswith("/push-register") else
             {"worker_id", "token", "nonce", "entries"}
             if path.endswith("/sleep-diary") else
+            {"worker_id", "token", "nonce", "proposal_id", "outcome"}
+            if path.endswith("/limit-result") else
             {"worker_id", "token", "nonce", "result"}
             if path.endswith("/job-result") else
             {"worker_id", "token", "nonce", "job_id", "lease_token"}
@@ -254,6 +258,15 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         elif path.endswith("/sleep-diary"):
             from remote_worker_sleep_diary import WorkerSleepDiary
             response.update(WorkerSleepDiary(db).record(worker_id, payload["entries"], machine_token=token))
+        elif path.endswith(("/limit-poll", "/limit-result")):
+            # #912: a suggestion for the person at the phone, never an order.
+            from worker_limit_proposals import WorkerLimitProposals
+            proposals = WorkerLimitProposals(db)
+            if path.endswith("/limit-poll"):
+                response.update(proposals.poll(worker_id, machine_token=token))
+            else:
+                response.update(proposals.report(worker_id, payload["proposal_id"], payload["outcome"],
+                                                 machine_token=token))
         elif path.endswith("/model-source"):
             from remote_worker_model_registry import worker_assignment_source
             approved = worker_assignment_source(db, worker_id, token)
@@ -288,7 +301,7 @@ def handle_phone_request(handler, path, db, live, *, payload, admit_identity):
         code = 409 if path.endswith(("/job-result", "/native-stop-report", "/model-source", "/resource-poll", "/resource-validate",
                                         "/resource-models", "/resource-request", "/resource-complete",
                                         "/resource-challenge", "/resource-prove",
-                                        "/command-result", "/push-register")) else 400
+                                        "/command-result", "/push-register", "/limit-result")) else 400
         handler.send_json({"error": "Niedozwolony lub nieaktualny stan Workera"}, code)
     except Exception:
         # Never disclose secrets, private paths, database schemas or tracebacks.

@@ -197,6 +197,10 @@ Arena nie łączy się z telefonem. `worker_command_admin.py` zapisuje polecenie
 
 `worker_push.py` wysyła przez Firebase Cloud Messaging (HTTP v1) powiadomienie, że polecenie czeka. Dzieje się to w osobnym wątku po zapisaniu polecenia, bez ponawiania. Powiadomienie niczego nie wykonuje: po dotknięciu otwiera się aplikacja, która odbiera polecenie zwykłym odpytaniem. Błąd Firebase nie wpływa na polecenie. Token telefonu jest w `worker_push_tokens`.
 
+## Propozycje limitów telefonu (`worker_limit_proposals.py`)
+
+Tabela `worker_limit_proposals` (#912) trzyma najwyżej jedną, ostatnią propozycję limitów na Workera; powstaje przy pierwszej propozycji. To sugestia dla człowieka przy telefonie: Arena nie zna limitów zapisanych na telefonie i nie używa propozycji przy przydziale zadań ani jako dowodu egzekwowania. Trasy Admina są w `worker_limit_admin.py`, a trasy telefonu w `remote_worker_phone_api.py`.
+
 ## Dziennik uśpienia telefonu (`remote_worker_sleep_diary.py`)
 
 Tabela `worker_sleep_diary` łączy dwa niezależne źródła (#1083): `arena`, czyli przerwy od 45 s między pytaniami o polecenia zauważone przez serwer (z oznaczeniem, że Arena w tym czasie startowała), oraz `phone`, czyli wiersze przysłane przez aplikację. Wpisy służą wyłącznie do diagnozy skryptem `scripts/sleep_report.py`; nie wpływają na przydziały, gotowość ani dzierżawy. Limit: 30 dni i 6000 wierszy na Workera i źródło.

@@ -33,6 +33,7 @@ from remote_worker_tokens import WorkerTokenStore
 from remote_worker_update_pause import WorkerUpdatePause
 import worker_backend
 import worker_push
+from worker_limit_proposals import WorkerLimitProposals
 from worker_telemetry import WorkerTelemetryStore
 
 PREFIX = "/api/remote-workers/"
@@ -71,6 +72,7 @@ def extra_fields(route):
         "sleep-diary": lambda: {"entries": [{
             "at": now * 1000, "kind": "doze_on", "doze": True, "light": False, "screen": False, "power": False,
             "exempt": True, "saver": False, "battery": 50}]},
+        "limit-result": lambda: {"proposal_id": "6" * 32, "outcome": "applied"},
         "job-result": lambda: {"result": {"version": 1, "job_id": JOB, "uci": "e2e4"}},
         "resource-validate": lambda: {"reservation_id": "2" * 64, "purpose": "prepare_gguf"},
         "resource-request": lambda: {"model_id": 1, "version_id": 1},
@@ -192,6 +194,11 @@ def arena(tmp_path, monkeypatch):
             before("command-poll")
             WorkerCommands(path).send(WORKER, "start", actor="matrix")
             payload["command_id"] = before("command-poll")["command_id"]
+        elif route in ("limit-poll", "limit-result"):
+            payload_id = WorkerLimitProposals(path).propose(
+                WORKER, {"max_threads": {"state": "configured", "value": 4}}, actor="matrix")["proposal_id"]
+            if route == "limit-result":
+                payload["proposal_id"] = payload_id
         elif route == "push-register":
             before("command-poll")
         elif route == "sleep-diary":
@@ -226,6 +233,7 @@ def arena(tmp_path, monkeypatch):
 ACCEPTED = {
     "authenticate": (200, False), "board-view": (200, False),
     "command-poll": (200, True), "command-result": (200, True), "job": (200, False),
+    "limit-poll": (200, True), "limit-result": (200, True),
     "job-poll": (200, False), "job-result": (200, True), "journal-init-acquire": (200, True),
     "journal-init-complete": (200, True), "model-source": (200, False),
     "native-stop-handoff": (409, False), "native-stop-handoff-status": (200, False),
@@ -312,7 +320,7 @@ def test_revocation_before_authentication_has_no_effect(arena, route, monkeypatc
 # discloses Worker data. The remaining storing routes authenticate only inside
 # it. authenticate, board-view, update-pause-poll and update-safety are read-only
 # and answer for the moment of their single check.
-CHECKED_TWICE = ("command-poll", "command-result", "job", "job-poll", "job-result", "model-source", "push-register", "ready", "resource-complete",
+CHECKED_TWICE = ("command-poll", "command-result", "job", "job-poll", "job-result", "limit-poll", "limit-result", "model-source", "push-register", "ready", "resource-complete",
                  "resource-challenge", "resource-models", "resource-poll", "resource-prove", "resource-request",
                  "resource-validate", "sleep-diary",
                  "resume-authorize", "resume-checkpoint", "resume-acknowledge", "telemetry-consent",

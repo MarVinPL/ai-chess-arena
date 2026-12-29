@@ -157,6 +157,24 @@ impl DesiredPreferences {
     }
 }
 
+/// #912: limits suggested in the panel, checked as strictly as a local save. Only
+/// known keys, each in range or explicitly not configured; nothing is saved here.
+pub(crate) fn checked_proposal(limits: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let proposed = limits.as_object().filter(|map| !map.is_empty()).ok_or(INVALID)?;
+    if proposed.iter().any(|(key, item)| {
+        !LIMIT_KEYS.contains(&key.as_str()) || item["state"].as_str() == Some("unknown")
+    }) {
+        return Err(INVALID.into());
+    }
+    let mut all = serde_json::to_value(Limits::default()).map_err(|_| INVALID)?;
+    for (key, item) in proposed {
+        all[key.as_str()] = item.clone();
+    }
+    let document = serde_json::json!({"local_monitoring": false, "limits": all});
+    DesiredPreferences::parse(&document.to_string())?;
+    Ok(limits.clone())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LocalResourcePreferences {
@@ -883,6 +901,30 @@ mod tests {
             let mut d = example();
             d.limits.require_charging = v;
             assert_eq!(DesiredPreferences::parse(&document(&d)).unwrap(), d);
+        }
+    }
+
+    #[test]
+    fn panel_proposal_is_partial_and_checked_like_a_save() {
+        let good = serde_json::json!({
+            "disk_reserve_bytes": {"state": "configured", "value": 5_000_000_000u64},
+            "require_charging": {"state": "configured", "value": true},
+            "max_threads": {"state": "not_configured"},
+        });
+        assert_eq!(checked_proposal(&good).unwrap(), good);
+        for bad in [
+            serde_json::json!({}),
+            serde_json::json!([]),
+            serde_json::json!({"local_monitoring": true}),
+            serde_json::json!({"max_threads": {"state": "unknown"}}),
+            serde_json::json!({"max_threads": {"state": "configured", "value": 0}}),
+            serde_json::json!({"max_threads": {"state": "configured", "value": 2, "note": 1}}),
+            serde_json::json!({"max_threads": 2}),
+            serde_json::json!({"min_battery_percent": {"state": "configured", "value": 101}}),
+            serde_json::json!({"require_charging": {"state": "configured", "value": 1}}),
+            serde_json::json!({"disk_reserve_bytes": {"state": "configured", "value": MAX_BYTES + 1}}),
+        ] {
+            assert!(checked_proposal(&bad).is_err(), "{bad}");
         }
     }
 

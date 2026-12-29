@@ -33,6 +33,7 @@ import tournament_start_requests
 import tournament_statistics
 from remote_worker_registry import registry_snapshot
 import worker_command_admin
+import worker_limit_proposals
 import worker_labels
 
 
@@ -586,6 +587,12 @@ def dispatch_panel_read(self, path, raw_path, user, *, DB, lock, state, get_live
             self.send_json({'enabled': worker_command_admin.enabled(), **remote_worker_commands.read_commands(DB)})
         except sqlite3.Error:
             self.send_json({'error': 'Nie udało się odczytać poleceń'}, 503)
+        return
+    if path == '/api/remote-workers/limit-proposals':
+        try:
+            self.send_json(worker_limit_proposals.read_proposals(DB))
+        except sqlite3.Error:
+            self.send_json({'error': 'Nie udało się odczytać propozycji limitów'}, 503)
         return
     if path.startswith('/assets/'):
         self.send_panel_asset(path)
