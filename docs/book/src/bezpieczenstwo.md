@@ -381,3 +381,9 @@ Strona nie jest źródłem zaufania. Android odrzuci APK z innym podpisem niż z
 - Odpowiedź jest składana pole po polu. Nie zawiera identyfikatorów Workerów i zadań, odpowiedzi modeli, czasów, przyczyn awarii ani danych kont. Nazwa turnieju i nazwy modeli są widoczne.
 - Strona nie wysyła ciasteczek ani adresu odsyłającego, prosi wyszukiwarki o pominięcie, a CSP dopuszcza tylko własne pliki. Reszta panelu nadal wymaga sesji.
 - Limit zapytań liczą tylko poprawne linki, więc osoba bez linku nie zużyje go widzom.
+
+## Trasy Workera za HTTPS i Caddy (#373)
+
+`tests/test_issue_373_http_route_matrix.py` sprawdza każdą publiczną trasę Workera na loopbacku, a `tests/test_issue_373_https_proxy.py` powtarza tę macierz przez izolowany Caddy z produkcyjną dyrektywą `reverse_proxy` i lokalnym urzędem TLS. Dochodzą tam: niejednoznaczne długości żądania, podrobione nagłówki przekazania, przekierowanie z HTTP, brak tras `/internal/remote-worker/*` i odmowa klienta przy obcym certyfikacie. Bez programu `caddy` w `PATH` ten plik jest pomijany, także w CI. Testy nie zastępują próby na telefonie.
+
+Za Caddy każde żądanie ma ten sam adres nadawcy, `127.0.0.1`, więc limit adresu (600 żądań na minutę łącznie i 10-krotność limitu trasy) jest wspólny dla wszystkich telefonów i dla obcych klientów. Nagłówki klienta go nie omijają, ale obcy ruch może go wyczerpać i chwilowo dać telefonom `429`.

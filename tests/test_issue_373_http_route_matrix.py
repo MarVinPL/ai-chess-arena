@@ -3,7 +3,8 @@
 Real loopback HTTP through the production Handler, a temporary SQLite file and
 synthetic credentials. Each route sends its own valid protocol envelope, so a
 refusal is caused by the tested boundary and not by a malformed request.
-Physical devices, TLS and the reverse proxy are outside this matrix.
+TLS and the reverse proxy: test_issue_373_https_proxy.py. Physical devices are
+outside this matrix.
 """
 from contextlib import closing
 from http.client import HTTPConnection
@@ -211,7 +212,7 @@ def arena(tmp_path, monkeypatch):
 
     try:
         yield SimpleNamespace(path=path, tokens=tokens, token=token, other=other, prepare=prepare,
-                              call=call, raw=raw, rows=rows)
+                              call=call, raw=raw, rows=rows, port=http.server_port)
     finally:
         http.shutdown()
         http.server_close()
