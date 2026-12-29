@@ -1325,8 +1325,13 @@ async function runSpeedCommand(command){
 }
 // The push opens the app natively; the page only reports whether it really got on screen.
 async function runOpenCommand(command){
- for(let i=0;i<16&&document.hidden;i++)await new Promise(resolve=>setTimeout(resolve,500));
- if(!document.hidden)return null;
+ // Remember that the app was on screen: a background page checks rarely and the person may already have left again.
+ let shown=!document.hidden;
+ const seen=()=>{if(!document.hidden)shown=true;};
+ document.addEventListener('visibilitychange',seen);
+ for(let i=0;i<16&&!shown;i++){await new Promise(resolve=>setTimeout(resolve,500));seen();}
+ document.removeEventListener?.('visibilitychange',seen);
+ if(shown)return null;
  command.detail='Android nie otworzył aplikacji. Zezwól na wyświetlanie nad innymi aplikacjami (na HyperOS także otwieranie okien w tle).';
  return 'failed';
 }

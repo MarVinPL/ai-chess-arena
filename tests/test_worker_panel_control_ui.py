@@ -142,6 +142,9 @@ function app(){
  await c.command('open');assert.equal(c.reasons().at(-1),null);
  const hidden={};c.document.hidden=true;assert.equal(await c.runOpenCommand(hidden),'failed');
  assert.match(hidden.detail,/nie otworzył/);
+ // Shown for a moment and left again still counts.
+ let seen;c.document.addEventListener=(name,fn)=>{seen=fn;};
+ const later=c.runOpenCommand({});c.document.hidden=false;seen();c.document.hidden=true;assert.equal(await later,null);
 // The Qwen4 pack: same checks as the phone's buttons; a long download counts as started.
  c=app();await c.settle();await c.toggle(true);
  let pack={enabled:false},ran=[],fail='';
