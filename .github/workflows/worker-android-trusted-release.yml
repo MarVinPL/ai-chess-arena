@@ -831,7 +831,7 @@ jobs:
     needs: [attest, sign]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'release'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       id-token: write
       contents: write
