@@ -194,6 +194,10 @@ Zarówno ścieżka zgłoszenia gotowości (`WorkerInferenceDelivery.register_loc
 
 Zakładka „Aktualizacje” pokazuje ten przycisk po nieudanym sprawdzeniu, pobraniu lub instalacji aktualizacji i chowa go, gdy źródło znów działa. Komenda `open_update_page` otwiera w przeglądarce systemowej stały adres `/aktualizacje` na serwerze Areny. Gdy przeglądarki nie da się otworzyć, aplikacja pokazuje adres do przepisania.
 
+## „Opcja awaryjna” w przeglądarce systemowej
+
+Link „Otwórz wydanie na GitHub” w sekcji „Opcja awaryjna” otwiera się w przeglądarce systemowej, a nie w oknie aplikacji. Interfejs przekazuje komendzie `open_release_page` tylko tag wydania. Kod natywny sprawdza ten tag i sam składa adres na GitHubie. Gdy przeglądarki nie da się otworzyć, aplikacja pokazuje adres do przepisania. Aplikacja testowa nie pokazuje tej sekcji, bo ma własny indeks wydań.
+
 ## Kanały i wersje testowe Windows
 
 `desktop_update_policy.rs` zna tylko dwa kanały (`UpdateChannel`) z wpisanymi na stałe adresami; interfejs przekazuje nazwę kanału, nigdy URL. `WorkerVersion` przyjmuje `X.Y.Z` i `X.Y.Z-test.N`; kanał Latest odrzuca wersje testowe, żaden kanał nie cofa wersji. Raport wersji do Areny wysyła pełny zapis wewnętrzny (np. `0.1.17-test.16`), więc panel pokazuje, kto jest na której wersji; aplikacja wyświetla go jako `0.1.16.2000016`.

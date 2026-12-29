@@ -464,6 +464,7 @@ void refreshEngines();
  <summary>Opcja awaryjna</summary>
  <p class="muted" id="updateManualHelp">Otwórz oficjalne wydanie w przeglądarce, jeśli aktualizacja w aplikacji jest niedostępna.</p>
  <a id="updateNow" class="release-action" rel="noopener noreferrer" target="_blank" aria-describedby="updateManualHelp" hidden>Otwórz wydanie na GitHub</a>
+ <p class="muted" id="updateNowState" role="status" style="overflow-wrap:anywhere"></p>
 </details>
 <progress id="apkDownloadProgress" max="100" value="0" hidden aria-label="Postęp pobierania APK"></progress><p class="muted" id="apkDownloadStatus" role="status">Instalacja APK pozostaje wyłączona do czasu weryfikacji certyfikatu i stanu zadań.</p></div>
 <button id="resumeWorkerGame" type="button" disabled style="margin-top:12px" title="Wznowienie wymaga lokalnego silnika obliczeń na tym telefonie">Wznów</button><p class="muted" id="resumeWorkerStatus" role="status" aria-live="polite">Sprawdzanie możliwości wznowienia…</p><details id="updateAdvanced"><summary>Zaawansowane</summary><p class="muted">Przyciski do szukania przyczyny, gdy aktualizacja albo zmiana tokenu jest zablokowana.</p><button id="checkUpdateSafety" type="button" class="secondary">Sprawdź stan zadań</button><p class="muted" id="updateSafetyStatus" role="status">Nie sprawdzono.</p><button id="checkCoordinatorStop" type="button" class="secondary">Sprawdź polecenie STOP z Areny</button><p class="muted" id="coordinatorStopStatus" role="status" aria-live="polite">Odczyt poleceń nie wstrzymuje obliczeń ani nie zezwala na instalację.</p><p class="muted" id="updateRecoveryStatus" role="status" aria-live="polite">Sprawdzanie lokalnej rezerwacji aktualizacji…</p><button id="initializeUpdateJournals" type="button" class="secondary" hidden>Uzgodnij dzienniki aktualizacji</button><p id="journalInitializationStatus" class="muted" role="status" aria-live="polite"></p><button id="inspectUpdateHold" type="button" class="secondary" hidden disabled>Sprawdź rezerwację na serwerze</button><p class="muted" id="updateHoldRemoteStatus" role="status" aria-live="polite"></p><button id="inspectAndroidSessions" type="button" class="secondary" hidden disabled>Sprawdź sesje instalatora Android</button><p class="muted" id="androidSessionsStatus" role="status" aria-live="polite"></p></details></section>
@@ -2306,7 +2307,16 @@ function hideReleaseLink(){
  updateFallback.hidden=true;updateFallback.open=false;
  updateNow.hidden=true;
  updateNow.removeAttribute('href');
+ document.getElementById('updateNowState').textContent='';
 }
+// The WebView would load the link in place of the app, so the system browser opens it.
+updateNow.addEventListener('click',async event=>{
+ event.preventDefault();
+ const url=updateNow.href, state=document.getElementById('updateNowState');
+ state.textContent='';
+ try{await window.__TAURI__.core.invoke('open_release_page',{tag:url.split('/').pop()});}
+ catch(_){if(updateNow.href===url)state.textContent='Otwórz w przeglądarce: '+url;}
+});
 let storedChannel=readUpdateChannel();
 releaseChannel.value=storedChannel;
 function readUpdatePref(){try{return localStorage.getItem(updatePrefKey)!=='off';}catch(_){return false;}}

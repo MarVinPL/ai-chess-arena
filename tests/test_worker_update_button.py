@@ -37,5 +37,6 @@ def test_native_install_is_not_enabled_by_manual_button():
     html = UI.read_text(encoding="utf-8")
     assert "invoke('install_update')" not in html
     assert "invoke('download_update')" not in html
-    assert "updateNow.addEventListener('click'" not in html
+    handler = html.split("updateNow.addEventListener('click'", 1)[1].split("\n});", 1)[0]
+    assert handler.count("invoke(") == 1 and "invoke('open_release_page'" in handler
     assert "new WebSocket(" not in html
