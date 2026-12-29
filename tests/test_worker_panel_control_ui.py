@@ -23,7 +23,7 @@ function app(){
   document:{hidden:false,getElementById:node,addEventListener(){}},
   localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;},removeItem:k=>{delete store[k];}},
   background:null,models:[],metered:false,downloadError:null,pushes:[],pushReady:true,pushError:null,Date,phoneWorkerEnabled:false,phonePaired:true,phoneModelBusy:false,phoneModelError:'',showPhoneModelProgress(){},hidePhoneModelProgress(){},phoneModelReason:String,
-  comparisonStarted:false,checkingConnection:false,phoneWorkerRunning:false,testUpdateBusy:false,testUpdateDownloaded:null,
+  comparisonStarted:false,speedStarted:false,checkingConnection:false,phoneWorkerRunning:false,testUpdateBusy:false,testUpdateDownloaded:null,
   testUpdateEl:()=>({textContent:'Brak połączenia z indeksem'}),
   connectionSnapshot:()=>({server:node('server').value,workerId:node('workerId').value}),
   connectionIsCurrent:s=>s.workerId===node('workerId').value,
@@ -60,7 +60,7 @@ function app(){
  vm.runInContext('setStoppedOnPhone(true)',c);
  await c.command('start');assert.equal(c.phoneWorkerEnabled,false);
  vm.runInContext('setStoppedOnPhone(false)',c);
- c.phoneModelBusy=true;await c.command('start');c.phoneModelBusy=false;
+ c.phoneModelBusy=true;await c.command('start');c.phoneModelBusy=false; // never ends: still "busy"
  {const d=app();await d.settle();await d.toggle(true);vm.runInContext('setStoppedOnPhone(true)',d);
   await vm.runInContext('pollPanelCommand()',d);await d.command('start');
   assert.equal(d.phoneWorkerEnabled,true);assert.deepEqual(d.reasons(),[null]);} // nothing waiting: a newer Start applies
@@ -95,9 +95,10 @@ function app(){
  c.metered=true;await c.command(download);c.metered=false;
  assert.deepEqual(c.models,[]);
  await c.command(download);await c.command(remove);
- c.phoneWorkerEnabled=true;await c.command(remove);c.phoneWorkerEnabled=false;
+ c.phoneWorkerEnabled=true;await c.command(remove);
+ assert.equal(c.phoneWorkerEnabled,true);c.phoneWorkerEnabled=false; // paused, removed, brought back
  c.downloadError='Arena odmówiła';await c.command(download);
- assert.deepEqual(c.reasons(),['no_wifi',null,null,'busy','failed']);
+ assert.deepEqual(c.reasons(),['no_wifi',null,null,null,'failed']);
  assert.equal(c.models[0][1].modelId,11);
  assert.deepEqual(Object.keys(c.models[1][1]),['commandId']); // the page never names a file
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Arena odmówiła');
@@ -120,11 +121,12 @@ function app(){
  assert.deepEqual(runs,['llama.cpp','pause']);
  vm.runInContext("setPanelControlFlag('compare-paused',true)",c);await c.command('compare');
  vm.runInContext("setPanelControlFlag('compare-paused',false)",c);
- c.phoneWorkerEnabled=true;await c.command('compare');c.phoneWorkerEnabled=false;
+ saved=[];runs.length=0;c.phoneWorkerEnabled=true;await c.command('compare');await c.settle();
+ assert.deepEqual(runs,['nord']);assert.equal(c.phoneWorkerEnabled,true);c.phoneWorkerEnabled=false;
  saved=[{contender:'n',done:200,total:200},{contender:'l',done:200,total:200}];await c.command('compare');
  ready=[];await c.command('compare');
  ready=[{engine:'nord',contender:'n'}];saved=[];startError='Telefon zajęty';await c.command('compare');
- assert.deepEqual(c.reasons(),[null,null,null,null,'stopped_on_phone','busy','failed','failed','failed']);
+ assert.deepEqual(c.reasons(),[null,null,null,null,'stopped_on_phone',null,'failed','failed','failed']);
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Telefon zajęty');
 // The Qwen4 pack: same checks as the phone's buttons; a long download counts as started.
  c=app();await c.settle();await c.toggle(true);
@@ -166,11 +168,14 @@ function app(){
  c.setTimeout=fn=>fn();
  await c.command('speed_stop');                       // nothing to stop
  await c.command('speed');
- c.phoneWorkerEnabled=true;await c.command('speed');c.phoneWorkerEnabled=false;
+ // Jobs on and a move being computed: paused, waited for, measured; a Stop keeps them off.
+ c.phoneWorkerEnabled=c.phoneWorkerRunning=true;let waited=0;c.setTimeout=fn=>{if(++waited===3)c.phoneWorkerRunning=false;fn();};
+ await c.command('speed');assert.equal(started,2);assert.equal(c.phoneWorkerEnabled,false);
+ await c.command('stop');assert.equal(c.store['arena-resume-after-update'],undefined);c.setTimeout=fn=>fn();
  c.speedStarted=true;await c.command('speed');await c.command('speed_stop');c.speedStarted=false;
  outcome_='Brak pobranego modelu GGUF';c.setTimeout=()=>{};await c.command('speed');
- assert.equal(started,2);assert.deepEqual(native,['speed_benchmark_stop']);
- assert.deepEqual(c.reasons(),[null,null,'busy',null,null,'failed']);
+ assert.equal(started,3);assert.deepEqual(native,['speed_benchmark_stop']);
+ assert.deepEqual(c.reasons(),[null,null,null,null,null,null,'failed']);
  assert.equal(c.calls.filter(x=>x[0]==='report_panel_command').at(-1)[1].detail,'Brak pobranego modelu GGUF');
 // App update (test app): done once the APK is here, although installing never returns.
  c=app();await c.settle();await c.toggle(true);

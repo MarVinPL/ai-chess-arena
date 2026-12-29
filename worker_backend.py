@@ -12,6 +12,7 @@ import time
 
 import remote_worker_job_delivery
 import remote_worker_job_registry
+import worker_update_window_admin
 import remote_worker_tokens
 import remote_worker_update_events
 import remote_worker_version_reports
@@ -404,10 +405,13 @@ def dispatch_worker_post(self, path, DB, live_lock, live_status):
             self.send_json({'error': 'Nie można potwierdzić stanu dzienników'}, 503)
         return True
     if path == '/api/remote-workers/update-safety':
-        # Advisory state only; no install permission or state transition.
+        # No install permission. The only state change: with "confirm_idle" the
+        # person at the phone tapped install, and a Worker without any job or
+        # reservation gets the same 30 s idle the panel's update command gets.
         try:
             payload = self._read_worker_request(path)
-            if set(payload) != {'worker_id', 'token', 'nonce'}:
+            confirm = payload.pop('confirm_idle', False)
+            if type(confirm) is not bool or set(payload) != {'worker_id', 'token', 'nonce'}:
                 raise WorkerRequestError(400)
             worker_id, token, nonce = payload['worker_id'], payload['token'], payload['nonce']
             # Random nonce binds this *authenticated* coordinator snapshot
@@ -419,6 +423,11 @@ def dispatch_worker_post(self, path, DB, live_lock, live_status):
                 return True
             self._admit_worker_identity(path, worker_id)
             registry = remote_worker_job_registry.WorkerJobRegistry(DB)
+            if confirm and worker_update_window_admin.enabled():
+                try:
+                    registry.attest_idle_for_update(worker_id, operator_confirmed=True)
+                except ValueError:
+                    pass  # outstanding work: the snapshot below stays not idle
             state, active_tasks = registry.update_safety_snapshot(worker_id)
             self.send_json({
                 'state': state, 'authenticated': True,

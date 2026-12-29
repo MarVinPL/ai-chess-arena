@@ -162,12 +162,12 @@ def test_old_command_is_never_delivered(env):
 def test_unreported_command_expires_and_unblocks(env):
     commands, clock, token, _, _ = env
     commands.poll(W, True, machine_token=token)
-    sent = commands.send(W, "start", actor="arena")
+    sent = commands.send(W, "connect", actor="arena")
     commands.poll(W, True, machine_token=token)
     with pytest.raises(rwc.CommandRefused, match="pending"):
-        commands.send(W, "connect", actor="arena")
+        commands.send(W, "start", actor="arena")
     clock.now += rwc.REPORT_SECONDS
-    commands.send(W, "connect", actor="arena")
+    commands.send(W, "start", actor="arena")
     with pytest.raises(ValueError):
         commands.report(W, sent["command_id"], "done", None, machine_token=token)
 

@@ -75,6 +75,43 @@ const activatePhoneJobPolling=()=>{phoneWorkerEnabled=true;};
     subprocess.run(["node", "-e", harness], check=True)
 
 
+def test_update_button_finishes_the_work_first():
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    html = (ROOT / "remote_worker_gui" / "public" / "index.html").read_text()
+    script = html[html.index("const RESUME_KEY"):html.index("document.getElementById('allowBackground').addEventListener")]
+    harness = """
+const assert=require('node:assert/strict');
+const store={},calls=[];
+global.localStorage={setItem:(k,v)=>{store[k]=v;},getItem:k=>store[k]??null,removeItem:k=>{delete store[k];}};
+global.document={getElementById:()=>({checked:true})};
+let phoneWorkerEnabled=true,phoneWorkerRunning=true,comparisonStarted=true,speedStarted=true,phonePaired=true,phoneModelBusy=false;
+global.window={arenaBackground:false,__TAURI__:{core:{invoke:async n=>{calls.push(n);
+ if(n==='engine_comparison_pause')comparisonStarted=false;if(n==='speed_benchmark_stop')speedStarted=false;}}}};
+const stopNewPhoneJobs=()=>{phoneWorkerEnabled=false;};
+const panelControlFlag=()=>false;
+const setBackgroundMode=async()=>{},checkConnectionFromPanel=async()=>true;
+const activatePhoneJobPolling=()=>{phoneWorkerEnabled=true;};
+let waits=0,moveEnds=3;
+global.setTimeout=fn=>{if(++waits===moveEnds)phoneWorkerRunning=false;fn();};
+""" + script + """
+(async()=>{
+ assert.equal(await prepareForUpdate(),true);
+ assert.equal(phoneWorkerEnabled,false);assert.equal(waits,3);
+ assert.deepEqual(calls,['engine_comparison_pause','speed_benchmark_stop']);
+ await pauseForUpdate();              // the install's own call keeps the note
+ await resumeAfterUpdate();
+ assert.equal(phoneWorkerEnabled,true);
+ phoneWorkerRunning=true;moveEnds=-1;waits=0;
+ assert.equal(await prepareForUpdate(),false);assert.equal(waits,4800);
+ phoneWorkerRunning=false;phoneModelBusy=true;waits=0;moveEnds=-1;
+ global.setTimeout=fn=>{if(++waits===5)phoneModelBusy=false;fn();};
+ assert.equal(await prepareForUpdate(),true);assert.equal(waits,5);   // a download is waited for
+})().catch(e=>{console.error(e);process.exit(1);});
+"""
+    subprocess.run(["node", "-e", harness], check=True)
+
+
 def test_lost_connection_keeps_taking_jobs_and_real_errors_stop():
     """#1039: a phone that slept or lost its network needs no tap to go on."""
     if not shutil.which("node"):
