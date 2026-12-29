@@ -46,15 +46,15 @@ pub(crate) struct Limits {
 
 impl Limits {
     /// A limit nobody has set (unknown) behaves as the safe default, field by
-    /// field (#910, #923): reserves become 0, so the 10 GiB disk and 512 MiB RAM
-    /// floors still apply, and optional limits stay off. A reserve saved as
-    /// "not configured" gets the same default: it means no extra operator
-    /// reserve, and it must not block preparing a model. Other explicit values
+    /// field (#910, #923): the disk reserve becomes 3 GB, the RAM reserve 0 (the
+    /// 512 MiB floor still applies), and optional limits stay off. A reserve
+    /// saved as "not configured" gets the same default: it means no extra
+    /// operator reserve, and it must not block preparing a model. Other explicit values
     /// are left exactly as saved.
     fn or_defaults(self) -> Self {
-        fn reserve(value: Preference<u64>) -> Preference<u64> {
+        fn reserve(value: Preference<u64>, default: u64) -> Preference<u64> {
             match value {
-                Preference::Unknown | Preference::NotConfigured => Preference::Configured(0),
+                Preference::Unknown | Preference::NotConfigured => Preference::Configured(default),
                 chosen => chosen,
             }
         }
@@ -65,8 +65,11 @@ impl Limits {
             }
         }
         Self {
-            ram_reserve_bytes: reserve(self.ram_reserve_bytes),
-            disk_reserve_bytes: reserve(self.disk_reserve_bytes),
+            ram_reserve_bytes: reserve(self.ram_reserve_bytes, 0),
+            disk_reserve_bytes: reserve(
+                self.disk_reserve_bytes,
+                crate::android_model_cache::DEFAULT_FREE_RESERVE_BYTES,
+            ),
             max_execution_ram_bytes: optional(self.max_execution_ram_bytes),
             max_context_size: optional(self.max_context_size),
             max_threads: optional(self.max_threads),
@@ -686,7 +689,7 @@ mod tests {
     fn every_unset_limit_gets_its_own_default() {
         let filled = Limits::default().or_defaults();
         assert_eq!(filled.ram_reserve_bytes, Preference::Configured(0));
-        assert_eq!(filled.disk_reserve_bytes, Preference::Configured(0));
+        assert_eq!(filled.disk_reserve_bytes, Preference::Configured(3_000_000_000));
         assert_eq!(filled.require_charging, Preference::NotConfigured);
         let partly = Limits {
             max_threads: Preference::Configured(4),
@@ -695,7 +698,7 @@ mod tests {
         }
         .or_defaults();
         assert_eq!(partly.max_threads, Preference::Configured(4));
-        assert_eq!(partly.disk_reserve_bytes, Preference::Configured(0));
+        assert_eq!(partly.disk_reserve_bytes, Preference::Configured(3_000_000_000));
         assert_eq!(partly.ram_reserve_bytes, Preference::Configured(0));
         assert_eq!(partly.max_context_size, Preference::NotConfigured);
     }
